@@ -1,0 +1,1908 @@
+-- Dead Rails v0.56+: Smart Cowboy Farm v2 (Accurate TP + Fly + Anti-Overlap + Live Bond Scanner)
+-- Меню: кнопка [DR] вверху слева или клавиша RightControl
+
+local Players = game:GetService("Players")
+local Workspace = game:GetService("Workspace")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local Lighting = game:GetService("Lighting")
+local CoreGui = game:GetService("CoreGui")
+local StarterGui = game:GetService("StarterGui")
+
+local LocalPlayer = Players.LocalPlayer
+local Camera = Workspace.CurrentCamera
+
+local App = {
+    Config = {
+        AutoBondFarm   = false,
+        FriendBondFarm = false,
+        MoveMode       = "Teleport", -- По умолчанию Teleport (можно переключать на Fly)
+        SelectedFriend = nil,
+        FarmMoneyBags  = false,
+        AutoCollect    = false,
+        AutoStore      = false,
+        GunAura        = false,
+        AutoSwing      = false,
+        Noclip         = false,
+        Fullbright     = false,
+        AutoLobby      = false,
+        FlySpeed       = 850,
+        FlyHeight      = 115,
+        TpDelay        = 0.60
+    },
+    Stats = {
+        Status          = "Ожидание запуска",
+        StartBonds      = 0,
+        InitialHudBonds = 0,
+        EarnedNow       = 0,
+        DeliveredFriend = 0,
+        VisibleNow      = 0,
+        EstimatedMore   = 65,
+        KmDone          = 0
+    },
+    State = {
+        SessionId          = 0,
+        HorseModel         = nil,
+        HorseSeat          = nil,
+        StreamedItems      = {}, -- Кэш всех прогруженных Bond / MoneyBag во всём Workspace
+        LastItemStreamTime = 0,
+        IgnoredFriendBonds = {},
+        IgnoredFriendIds   = {}
+    },
+    Positions = {
+        TrainSpawn = CFrame.new(60.553, 12.581, 29848.309),
+        EndOutpost = CFrame.new(-33.379, 30.500, -48745.301),
+        EndVector  = Vector3.new(-33.379, 30.500, -48745.301)
+    },
+    UI = {
+        ToggleSyncs = {}
+    }
+}
+
+local function setStatus(msg)
+    App.Stats.Status = msg
+end
+
+local function notify(title, text, duration)
+    pcall(function()
+        StarterGui:SetCore("SendNotification", {
+            Title = title,
+            Text = text,
+            Duration = duration or 3
+        })
+    end)
+end
+
+-- =====================================================================
+-- 1. СОЗДАНИЕ ИНТЕРФЕЙСА ПЕРВЫМ
+-- =====================================================================
+local function createUI()
+    local guiParent = CoreGui
+    pcall(function()
+        if gethui then
+            local h = gethui()
+            if h then guiParent = h end
+        end
+    end)
+    if not guiParent then
+        guiParent = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    end
+    if not guiParent then return end
+
+    local oldGui = guiParent:FindFirstChild("DeadRailsSmartFarmUI")
+    if oldGui then oldGui:Destroy() end
+
+    local screenGui = Instance.new("ScreenGui")
+    screenGui.Name = "DeadRailsSmartFarmUI"
+    screenGui.ResetOnSpawn = false
+    screenGui.Parent = guiParent
+    App.UI.ScreenGui = screenGui
+
+    local toggleBtn = Instance.new("TextButton")
+    toggleBtn.Size = UDim2.new(0, 42, 0, 42)
+    toggleBtn.Position = UDim2.new(0, 120, 0, 10)
+    toggleBtn.BackgroundColor3 = Color3.fromRGB(24, 24, 30)
+    toggleBtn.TextColor3 = Color3.fromRGB(255, 195, 55)
+    toggleBtn.Font = Enum.Font.GothamBold
+    toggleBtn.TextSize = 14
+    toggleBtn.Text = "DR"
+    toggleBtn.Active = true
+    toggleBtn.Draggable = true
+    toggleBtn.Parent = screenGui
+    Instance.new("UICorner", toggleBtn).CornerRadius = UDim.new(0, 10)
+    local strokeBtn = Instance.new("UIStroke", toggleBtn)
+    strokeBtn.Color = Color3.fromRGB(255, 195, 55)
+    strokeBtn.Thickness = 1.5
+
+    local mainFrame = Instance.new("Frame")
+    mainFrame.Size = UDim2.new(0, 320, 0, 430)
+    mainFrame.Position = UDim2.new(0.5, -160, 0.5, -215)
+    mainFrame.BackgroundColor3 = Color3.fromRGB(18, 18, 22)
+    mainFrame.Active = true
+    mainFrame.Draggable = true
+    mainFrame.Parent = screenGui
+    Instance.new("UICorner", mainFrame).CornerRadius = UDim.new(0, 12)
+    local strokeMain = Instance.new("UIStroke", mainFrame)
+    strokeMain.Color = Color3.fromRGB(70, 70, 82)
+    strokeMain.Thickness = 1.5
+
+    local titleLabel = Instance.new("TextLabel")
+    titleLabel.Size = UDim2.new(1, -40, 0, 34)
+    titleLabel.Position = UDim2.new(0, 10, 0, 0)
+    titleLabel.BackgroundTransparency = 1
+    titleLabel.TextColor3 = Color3.fromRGB(255, 195, 55)
+    titleLabel.Font = Enum.Font.GothamBold
+    titleLabel.TextSize = 14
+    titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+    titleLabel.Text = "DEAD RAILS v0.56 | SMART FARM"
+    titleLabel.Parent = mainFrame
+
+    local closeBtn = Instance.new("TextButton")
+    closeBtn.Size = UDim2.new(0, 28, 0, 26)
+    closeBtn.Position = UDim2.new(1, -34, 0, 4)
+    closeBtn.BackgroundColor3 = Color3.fromRGB(170, 50, 55)
+    closeBtn.TextColor3 = Color3.new(1, 1, 1)
+    closeBtn.Font = Enum.Font.GothamBold
+    closeBtn.TextSize = 13
+    closeBtn.Text = "X"
+    closeBtn.Parent = mainFrame
+    Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 7)
+
+    local statusBox = Instance.new("Frame")
+    statusBox.Size = UDim2.new(1, -16, 0, 62)
+    statusBox.Position = UDim2.new(0, 8, 0, 36)
+    statusBox.BackgroundColor3 = Color3.fromRGB(26, 26, 34)
+    statusBox.Parent = mainFrame
+    Instance.new("UICorner", statusBox).CornerRadius = UDim.new(0, 8)
+
+    local statusLbl = Instance.new("TextLabel")
+    statusLbl.Size = UDim2.new(1, -10, 0, 20)
+    statusLbl.Position = UDim2.new(0, 5, 0, 2)
+    statusLbl.BackgroundTransparency = 1
+    statusLbl.TextColor3 = Color3.fromRGB(120, 235, 160)
+    statusLbl.Font = Enum.Font.GothamSemibold
+    statusLbl.TextSize = 11
+    statusLbl.TextXAlignment = Enum.TextXAlignment.Left
+    statusLbl.TextTruncate = Enum.TextTruncate.AtEnd
+    statusLbl.Text = "Статус: " .. App.Stats.Status
+    statusLbl.Parent = statusBox
+
+    local statsLbl1 = Instance.new("TextLabel")
+    statsLbl1.Size = UDim2.new(1, -10, 0, 18)
+    statsLbl1.Position = UDim2.new(0, 5, 0, 22)
+    statsLbl1.BackgroundTransparency = 1
+    statsLbl1.TextColor3 = Color3.fromRGB(255, 215, 90)
+    statsLbl1.Font = Enum.Font.GothamBold
+    statsLbl1.TextSize = 11
+    statsLbl1.TextXAlignment = Enum.TextXAlignment.Left
+    statsLbl1.TextTruncate = Enum.TextTruncate.AtEnd
+    statsLbl1.Text = "Было: 0 | Заработано: +0 | Всего: 0"
+    statsLbl1.Parent = statusBox
+
+    local statsLbl2 = Instance.new("TextLabel")
+    statsLbl2.Size = UDim2.new(1, -10, 0, 18)
+    statsLbl2.Position = UDim2.new(0, 5, 0, 40)
+    statsLbl2.BackgroundTransparency = 1
+    statsLbl2.TextColor3 = Color3.fromRGB(165, 200, 255)
+    statsLbl2.Font = Enum.Font.GothamSemibold
+    statsLbl2.TextSize = 11
+    statsLbl2.TextXAlignment = Enum.TextXAlignment.Left
+    statsLbl2.TextTruncate = Enum.TextTruncate.AtEnd
+    statsLbl2.Text = "В чанке: 0 | Ещё заработаем: ~65"
+    statsLbl2.Parent = statusBox
+
+    App.UI.StatusLbl = statusLbl
+    App.UI.StatsLbl1 = statsLbl1
+    App.UI.StatsLbl2 = statsLbl2
+
+    local scroll = Instance.new("ScrollingFrame")
+    scroll.Size = UDim2.new(1, -16, 1, -108)
+    scroll.Position = UDim2.new(0, 8, 0, 102)
+    scroll.BackgroundTransparency = 1
+    scroll.ScrollBarThickness = 4
+    scroll.CanvasSize = UDim2.new(0, 0, 0, 740)
+    scroll.Parent = mainFrame
+    App.UI.Scroll = scroll
+
+    local layout = Instance.new("UIListLayout", scroll)
+    layout.Padding = UDim.new(0, 6)
+    layout.SortOrder = Enum.SortOrder.LayoutOrder
+
+    toggleBtn.MouseButton1Click:Connect(function()
+        mainFrame.Visible = not mainFrame.Visible
+    end)
+    closeBtn.MouseButton1Click:Connect(function()
+        mainFrame.Visible = false
+    end)
+    UserInputService.InputBegan:Connect(function(input, gp)
+        if not gp and input.KeyCode == Enum.KeyCode.RightControl then
+            mainFrame.Visible = not mainFrame.Visible
+        end
+    end)
+end
+
+local function addToggle(text, flagKey, onToggle, activeColor)
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(1, -8, 0, 33)
+    btn.BackgroundColor3 = Color3.fromRGB(34, 34, 42)
+    btn.TextColor3 = Color3.fromRGB(230, 230, 235)
+    btn.Font = Enum.Font.GothamSemibold
+    btn.TextSize = 12
+    btn.TextTruncate = Enum.TextTruncate.AtEnd
+    btn.Text = text .. ": OFF"
+    btn.Parent = App.UI.Scroll
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
+
+    local function sync()
+        local active = App.Config[flagKey]
+        btn.Text = text .. (active and ": ON" or ": OFF")
+        btn.BackgroundColor3 = active and (activeColor or Color3.fromRGB(40, 130, 70)) or Color3.fromRGB(34, 34, 42)
+    end
+    App.UI.ToggleSyncs[flagKey] = sync
+
+    btn.MouseButton1Click:Connect(function()
+        App.Config[flagKey] = not App.Config[flagKey]
+        sync()
+        if onToggle then onToggle(App.Config[flagKey]) end
+    end)
+    return btn
+end
+
+local function addButton(text, color, callback)
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(1, -8, 0, 31)
+    btn.BackgroundColor3 = color or Color3.fromRGB(50, 78, 135)
+    btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    btn.Font = Enum.Font.GothamBold
+    btn.TextSize = 12
+    btn.TextTruncate = Enum.TextTruncate.AtEnd
+    btn.Text = text
+    btn.Parent = App.UI.Scroll
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
+    btn.MouseButton1Click:Connect(callback)
+    return btn
+end
+
+-- =====================================================================
+-- 2. БАЗОВЫЕ ХЕЛПЕРЫ И РЕАКТИВНЫЙ СКАНЕР ВСЕГО WORKSPACE
+-- =====================================================================
+local function isAnyFarmActive()
+    return App.Config.AutoBondFarm or App.Config.FriendBondFarm
+end
+
+local function stopAllFarms()
+    App.Config.AutoBondFarm = false
+    App.Config.FriendBondFarm = false
+    App.State.SessionId += 1
+end
+
+local function getChar()
+    local char = LocalPlayer.Character
+    if not char then return nil, nil, nil end
+    return char, char:FindFirstChild("HumanoidRootPart"), char:FindFirstChildOfClass("Humanoid")
+end
+
+local function isPlayerCharacter(model)
+    return Players:GetPlayerFromCharacter(model) ~= nil
+end
+
+local function getObjPos(obj)
+    if not obj or not obj.Parent then return nil end
+    if obj:IsA("BasePart") then return obj.Position end
+    if obj:IsA("Model") then
+        local p = obj.PrimaryPart or obj:FindFirstChild("HumanoidRootPart") or obj:FindFirstChildWhichIsA("BasePart")
+        return p and p.Position or obj:GetPivot().Position
+    end
+    return nil
+end
+
+local function matchesKeyword(obj, keyword)
+    if not obj then return false end
+    local kw = keyword:lower()
+    if string.find(obj.Name:lower(), kw, 1, true) then return true end
+
+    for _, attr in ipairs({ "ObjectId", "EntityName", "ItemName", "DisplayName", "Title" }) do
+        local val = obj:GetAttribute(attr)
+        if val and string.find(tostring(val):lower(), kw, 1, true) then
+            return true
+        end
+    end
+
+    for _, desc in ipairs(obj:GetDescendants()) do
+        if desc:IsA("TextLabel") and desc.Text ~= "" then
+            if string.find(desc.Text:lower(), kw, 1, true) then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+-- Определяем, является ли объект Bond или MoneyBag (для кэша по всему Workspace)
+local function classifyLoot(obj)
+    if not obj or not obj.Parent then return nil end
+    if not (obj:IsA("Model") or (obj:IsA("BasePart") and not obj.Parent:IsA("Model"))) then return nil end
+    if isPlayerCharacter(obj) or obj:IsDescendantOf(Camera) then return nil end
+
+    local lname = obj.Name:lower()
+    local objId = tostring(obj:GetAttribute("ObjectId") or ""):lower()
+    local itemName = tostring(obj:GetAttribute("ItemName") or ""):lower()
+
+    if lname == "bond" or objId == "bond" or itemName == "bond" then
+        return "bond"
+    elseif lname == "money_bag" or lname == "moneybag" or objId == "money_bag" or itemName == "money_bag" then
+        return "money_bag"
+    end
+    return nil
+end
+
+local function registerLootCandidate(obj)
+    local kind = classifyLoot(obj)
+    if kind then
+        App.State.StreamedItems[obj] = kind
+        App.State.LastItemStreamTime = os.clock()
+    end
+end
+
+-- Начальное сканирование + живое отслеживание всех новых облигаций в ЛЮБОЙ папке Workspace
+for _, desc in ipairs(Workspace:GetDescendants()) do
+    registerLootCandidate(desc)
+end
+Workspace.DescendantAdded:Connect(function(desc)
+    registerLootCandidate(desc)
+end)
+Workspace.DescendantRemoving:Connect(function(desc)
+    App.State.StreamedItems[desc] = nil
+end)
+
+local function waitStreaming()
+    if LocalPlayer.GameplayPaused then
+        local t = os.clock()
+        repeat
+            task.wait(0.05)
+        until not LocalPlayer.GameplayPaused or os.clock() - t > 6
+    end
+end
+
+local function scanRemotes()
+    local r = {
+        DragStartList = {},
+        DragStopList  = {},
+        WeldList      = {},
+        ActionList    = {}
+    }
+
+    for _, desc in ipairs(ReplicatedStorage:GetDescendants()) do
+        if desc:IsA("RemoteEvent") or desc:IsA("RemoteFunction") then
+            local lname = desc.Name:lower()
+
+            if lname == "actionable" then r.Actionable = desc
+            elseif lname == "pickup" then r.Pickup = desc
+            elseif lname == "store" then r.Store = desc
+            elseif lname == "swingmelee" then r.SwingMelee = desc
+            elseif lname == "createparty" then r.CreateParty = desc
+            elseif lname == "createpartyclient" then r.CreatePartyLegacy = desc
+            elseif lname == "droptool" then r.DropTool = desc
+            elseif lname == "c_activateobject" then r.ActivateObject = desc
+            elseif lname == "activateobjectclient" then r.ActivateLegacy = desc
+            elseif lname == "shoot" and desc.Parent and desc.Parent.Name == "Weapon" then r.Shoot = desc
+            elseif lname == "reload" and desc.Parent and desc.Parent.Name == "Weapon" then r.Reload = desc
+            end
+
+            if desc:IsA("RemoteEvent") then
+                if string.find(lname, "startdrag") or string.find(lname, "dragstart") or lname == "drag" then
+                    table.insert(r.DragStartList, desc)
+                elseif string.find(lname, "stopdrag") or string.find(lname, "enddrag") or string.find(lname, "dragstop") then
+                    table.insert(r.DragStopList, desc)
+                elseif string.find(lname, "weld") or string.find(lname, "attach") or string.find(lname, "saddle") then
+                    table.insert(r.WeldList, desc)
+                elseif string.find(lname, "interact") or string.find(lname, "open") or lname == "actionable" then
+                    table.insert(r.ActionList, desc)
+                end
+            end
+        end
+    end
+
+    return r
+end
+
+local function tryClickHudButton(keyword)
+    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    if not pg then return false end
+    local clicked = false
+    local kw = keyword:lower()
+
+    for _, gui in ipairs(pg:GetDescendants()) do
+        if (gui:IsA("TextButton") or gui:IsA("ImageButton")) and gui.Visible then
+            local txt = gui:IsA("TextButton") and gui.Text:lower() or ""
+            local bname = gui.Name:lower()
+            local labelMatch = false
+            for _, sub in ipairs(gui:GetDescendants()) do
+                if sub:IsA("TextLabel") and string.find(sub.Text:lower(), kw, 1, true) then
+                    labelMatch = true
+                    break
+                end
+            end
+
+            if string.find(txt, kw, 1, true) or string.find(bname, kw, 1, true) or labelMatch then
+                if getconnections then
+                    for _, conn in ipairs(getconnections(gui.MouseButton1Down)) do pcall(function() conn:Fire() end) end
+                    for _, conn in ipairs(getconnections(gui.MouseButton1Click)) do pcall(function() conn:Fire() end) end
+                    for _, conn in ipairs(getconnections(gui.Activated)) do pcall(function() conn:Fire() end) end
+                    clicked = true
+                end
+            end
+        end
+    end
+    return clicked
+end
+
+local function activateEntity(obj, remotes, skipActionable)
+    if not obj or not obj.Parent then return end
+    local id = obj:GetAttribute("serverEntity")
+
+    if not skipActionable then
+        if id and remotes.Actionable then
+            remotes.Actionable:FireServer(id)
+        end
+        if id and remotes.ActionList then
+            for _, rem in ipairs(remotes.ActionList) do
+                pcall(function() rem:FireServer(id) end)
+                pcall(function() rem:FireServer(obj) end)
+            end
+        end
+        if remotes.ActivateObject then
+            pcall(function() remotes.ActivateObject:FireServer(obj) end)
+        end
+        if remotes.ActivateLegacy then
+            pcall(function() remotes.ActivateLegacy:FireServer(obj) end)
+        end
+    end
+
+    for _, desc in ipairs(obj:GetDescendants()) do
+        if desc:IsA("ProximityPrompt") and desc.Enabled then
+            desc.HoldDuration = 0
+            desc.RequiresLineOfSight = false
+            desc.MaxActivationDistance = 40
+            if fireproximityprompt then
+                fireproximityprompt(desc)
+            else
+                pcall(function()
+                    desc:InputHoldBegin()
+                    task.wait(0.05)
+                    desc:InputHoldEnd()
+                end)
+            end
+        elseif desc:IsA("ClickDetector") and fireclickdetector then
+            fireclickdetector(desc)
+        end
+    end
+end
+
+-- =====================================================================
+-- 3. ЧТЕНИЕ БАЛАНСА ОБЛИГАЦИЙ С HUD И ДАННЫХ ИГРОКА
+-- =====================================================================
+local function readBondsBalance()
+    for _, attr in ipairs({ "Bonds", "bonds", "BondCount" }) do
+        local v = LocalPlayer:GetAttribute(attr)
+        if type(v) == "number" then return v end
+    end
+    for _, desc in ipairs(LocalPlayer:GetDescendants()) do
+        if (desc:IsA("IntValue") or desc:IsA("NumberValue")) and string.find(desc.Name:lower(), "bond") then
+            return desc.Value
+        end
+    end
+
+    local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    if pg then
+        for _, obj in ipairs(pg:GetDescendants()) do
+            if obj:IsA("TextLabel") and obj.Visible and obj.Text ~= "" and obj.Text:match("^%d+$") then
+                local cur = obj.Parent
+                for _ = 1, 3 do
+                    if not cur then break end
+                    if string.find(cur.Name:lower(), "bond") then
+                        return tonumber(obj.Text)
+                    end
+                    for _, sib in ipairs(cur:GetChildren()) do
+                        if (sib:IsA("ImageLabel") or sib:IsA("ImageButton")) and string.find(sib.Name:lower(), "bond") then
+                            return tonumber(obj.Text)
+                        end
+                    end
+                    cur = cur.Parent
+                end
+            end
+        end
+    end
+    return nil
+end
+
+-- =====================================================================
+-- 4. МЕШОК И ДРУГ
+-- =====================================================================
+local function findSackTool()
+    local char = LocalPlayer.Character
+    if char then
+        local inHand = char:FindFirstChild("Sack")
+        if inHand and inHand:IsA("Tool") then return inHand, true end
+    end
+    local bp = LocalPlayer:FindFirstChildOfClass("Backpack")
+    if bp then
+        local inBp = bp:FindFirstChild("Sack")
+        if inBp and inBp:IsA("Tool") then return inBp, false end
+    end
+    return nil, false
+end
+
+local function ensureSackEquipped()
+    local _, _, hum = getChar()
+    if not hum then return false end
+    local sack, inHand = findSackTool()
+    if not sack then return false end
+    if not inHand then
+        hum:EquipTool(sack)
+        task.wait(0.3)
+    end
+    return true
+end
+
+local function getSackCounts()
+    local count, maxCap = 0, 10
+    local sack = findSackTool()
+    if sack then
+        local bb = sack:FindFirstChildWhichIsA("BillboardGui", true)
+        local tl = bb and bb:FindFirstChildWhichIsA("TextLabel", true)
+        if tl and tl.Text then
+            local c, m = tl.Text:match("(%d+)%s*/%s*(%d+)")
+            if c and m then
+                count = tonumber(c) or 0
+                maxCap = tonumber(m) or 10
+            else
+                local single = tl.Text:match("^(%d+)")
+                if single then count = tonumber(single) or 0 end
+            end
+        end
+    end
+    return count, maxCap
+end
+
+local function getFriendTarget()
+    local _, myHrp = getChar()
+    local others = {}
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer and p.Character and p.Character:FindFirstChild("HumanoidRootPart") then
+            local hum = p.Character:FindFirstChildOfClass("Humanoid")
+            if hum and hum.Health > 0 then
+                table.insert(others, p)
+            end
+        end
+    end
+    if #others == 0 then return nil, nil end
+
+    if App.Config.SelectedFriend then
+        for _, p in ipairs(others) do
+            if p.Name == App.Config.SelectedFriend then
+                return p, p.Character.HumanoidRootPart
+            end
+        end
+    end
+
+    if myHrp then
+        local bestP, bestDist = nil, math.huge
+        for _, p in ipairs(others) do
+            local d = (p.Character.HumanoidRootPart.Position - myHrp.Position).Magnitude
+            if d < bestDist then
+                bestDist = d
+                bestP = p
+            end
+        end
+        if bestP then return bestP, bestP.Character.HumanoidRootPart end
+    end
+
+    return others[1], others[1].Character.HumanoidRootPart
+end
+
+local function isNearFriend(pos)
+    local _, fHrp = getFriendTarget()
+    return fHrp ~= nil and (pos - fHrp.Position).Magnitude <= 26
+end
+
+-- =====================================================================
+-- 5. КОВБОЙ: ЯЩИК -> СЕДЛО -> ЛОШАДЬ -> ПОСАДКА
+-- =====================================================================
+local function findCowboyCrate(maxDist)
+    local _, hrp = getChar()
+    if not hrp then return nil end
+
+    local best, bestDist = nil, maxDist or 260
+    for _, obj in ipairs(Workspace:GetDescendants()) do
+        if (obj:IsA("Model") or (obj:IsA("BasePart") and not obj.Parent:IsA("Model"))) and obj.Parent ~= Workspace then
+            if not isPlayerCharacter(obj) and not obj:IsDescendantOf(Camera) then
+                if matchesKeyword(obj, "crate") or matchesKeyword(obj, "class items") then
+                    if not obj:GetAttribute("Opened") then
+                        local pos = getObjPos(obj)
+                        if pos then
+                            local d = (pos - hrp.Position).Magnitude
+                            if d < bestDist then
+                                bestDist = d
+                                best = obj
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return best
+end
+
+local function findSaddle(maxDist)
+    local char, hrp = getChar()
+    if not hrp then return nil, false end
+
+    for _, container in ipairs({ char, LocalPlayer:FindFirstChildOfClass("Backpack") }) do
+        if container then
+            for _, item in ipairs(container:GetChildren()) do
+                if matchesKeyword(item, "saddle") then
+                    return item, true
+                end
+            end
+        end
+    end
+
+    local best, bestDist = nil, maxDist or 350
+    for _, obj in ipairs(Workspace:GetDescendants()) do
+        if (obj:IsA("Model") or (obj:IsA("BasePart") and not obj.Parent:IsA("Model"))) then
+            if not isPlayerCharacter(obj) and not obj:IsDescendantOf(Camera) then
+                local ancestorModel = obj:FindFirstAncestorOfClass("Model")
+                local onHorse = ancestorModel and matchesKeyword(ancestorModel, "horse")
+                if not onHorse and matchesKeyword(obj, "saddle") then
+                    local pos = getObjPos(obj)
+                    if pos then
+                        local d = (pos - hrp.Position).Magnitude
+                        if d < bestDist then
+                            bestDist = d
+                            best = obj
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return best, false
+end
+
+local function isHorseTrulySaddled(horse)
+    if not horse or not horse.Parent then return nil end
+
+    local _, _, hum = getChar()
+    local seat = nil
+    local hasSaddleVisual = false
+    local hasRidePrompt = false
+    local hasSaddleAttr = (horse:GetAttribute("Saddled") == true) or (horse:GetAttribute("HasSaddle") == true)
+
+    for _, desc in ipairs(horse:GetDescendants()) do
+        if desc:IsA("Seat") or desc:IsA("VehicleSeat") then
+            seat = desc
+            if hum and hum.SeatPart == desc then
+                return desc
+            end
+        elseif string.find(desc.Name:lower(), "saddle") then
+            if not desc:IsA("BasePart") or desc.Transparency < 0.95 then
+                hasSaddleVisual = true
+            end
+        elseif desc:IsA("ProximityPrompt") and desc.Enabled then
+            local act = (desc.ActionText .. " " .. desc.ObjectText):lower()
+            if string.find(act, "ride") or string.find(act, "mount") or string.find(act, "sit") then
+                hasRidePrompt = true
+            end
+        end
+    end
+
+    if not seat then return nil end
+
+    local looseSaddle = findSaddle(140)
+    if hasSaddleAttr or hasSaddleVisual or hasRidePrompt then
+        return seat
+    end
+    if not looseSaddle and not seat.Disabled then
+        return seat
+    end
+    return nil
+end
+
+local function findNearestHorse(maxDist, onlySaddled)
+    local _, hrp = getChar()
+    if not hrp then return nil, nil end
+
+    local bestHorse, bestSeat, bestDist = nil, nil, maxDist or 350
+    for _, obj in ipairs(Workspace:GetDescendants()) do
+        if obj:IsA("Model") and not isPlayerCharacter(obj) then
+            local lname = obj.Name:lower()
+            local entName = tostring(obj:GetAttribute("EntityName") or ""):lower()
+            local objId = tostring(obj:GetAttribute("ObjectId") or ""):lower()
+
+            if string.find(lname, "horse") or entName == "horse" or objId == "horse" then
+                local hum = obj:FindFirstChildOfClass("Humanoid")
+                local root = obj:FindFirstChild("HumanoidRootPart") or obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart")
+                if root and (not hum or hum.Health > 0) then
+                    local seat = isHorseTrulySaddled(obj)
+                    if not onlySaddled or seat then
+                        local d = (root.Position - hrp.Position).Magnitude
+                        if d < bestDist then
+                            bestDist = d
+                            bestHorse = obj
+                            bestSeat = seat
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return bestHorse, bestSeat
+end
+
+local function disableCollision(obj)
+    if not obj then return end
+    if obj:IsA("BasePart") then obj.CanCollide = false end
+    for _, d in ipairs(obj:GetDescendants()) do
+        if d:IsA("BasePart") then d.CanCollide = false end
+    end
+end
+
+local function safeLookAt(pos, target)
+    if (target - pos).Magnitude > 0.1 then
+        return CFrame.lookAt(pos, target)
+    end
+    return CFrame.new(pos)
+end
+
+local function equipSaddleOnHorse(horse, remotes, sessionId)
+    local horseRoot = horse:FindFirstChild("HumanoidRootPart") or horse.PrimaryPart or horse:FindFirstChildWhichIsA("BasePart")
+    if not horseRoot then return nil end
+
+    local startTime = os.clock()
+    while isAnyFarmActive() and App.State.SessionId == sessionId and os.clock() - startTime < 12 do
+        local verifiedSeat = isHorseTrulySaddled(horse)
+        if verifiedSeat then return verifiedSeat end
+
+        local char, hrp, hum = getChar()
+        if not char or not hrp or not hum then break end
+
+        local saddle, inInv = findSaddle(350)
+        if not saddle then
+            task.wait(0.25)
+            verifiedSeat = isHorseTrulySaddled(horse)
+            if verifiedSeat then return verifiedSeat end
+            if remotes.Store then remotes.Store:FireServer() end
+            task.wait(0.2)
+            saddle, inInv = findSaddle(350)
+        end
+
+        if saddle then
+            if inInv and saddle:IsA("Tool") then
+                hrp.CFrame = CFrame.new(horseRoot.Position + Vector3.new(0, 3, 2))
+                hum:EquipTool(saddle)
+                task.wait(0.05)
+                saddle:Activate()
+                if remotes.DropTool then remotes.DropTool:FireServer(saddle) end
+            else
+                disableCollision(saddle)
+                local sPart = saddle:IsA("BasePart") and saddle or (saddle.PrimaryPart or saddle:FindFirstChildWhichIsA("BasePart"))
+                if sPart then
+                    local standPos = sPart.Position + Vector3.new(0, 2.5, 4)
+                    hrp.CFrame = safeLookAt(standPos, sPart.Position)
+                    hrp.AssemblyLinearVelocity = Vector3.zero
+                    Camera.CFrame = safeLookAt(standPos + Vector3.new(0, 1.5, 0), sPart.Position)
+                    task.wait(0.08)
+
+                    tryClickHudButton("drag")
+                    local sId = saddle:GetAttribute("serverEntity")
+                    for _, rem in ipairs(remotes.DragStartList) do
+                        pcall(function() rem:FireServer(saddle) end)
+                        pcall(function() rem:FireServer(sPart) end)
+                        if sId then pcall(function() rem:FireServer(sId) end) end
+                    end
+                    task.wait(0.08)
+
+                    local hStand = horseRoot.Position + Vector3.new(0, 3.5, 3)
+                    hrp.CFrame = safeLookAt(hStand, horseRoot.Position)
+                    hrp.AssemblyLinearVelocity = Vector3.zero
+                    Camera.CFrame = safeLookAt(hStand + Vector3.new(0, 1.5, 0), horseRoot.Position)
+
+                    pcall(function()
+                        if saddle:IsA("Model") then
+                            saddle:PivotTo(horseRoot.CFrame * CFrame.new(0, 1.5, 0))
+                        else
+                            sPart.CFrame = horseRoot.CFrame * CFrame.new(0, 1.5, 0)
+                        end
+                        sPart.AssemblyLinearVelocity = Vector3.zero
+                    end)
+
+                    if firetouchinterest then
+                        for _, hp in ipairs(horse:GetDescendants()) do
+                            if hp:IsA("BasePart") then
+                                firetouchinterest(sPart, hp, 0)
+                                firetouchinterest(sPart, hp, 1)
+                            end
+                        end
+                    end
+
+                    for _, rem in ipairs(remotes.WeldList) do
+                        pcall(function() rem:FireServer(saddle, horse) end)
+                        pcall(function() rem:FireServer(sPart, horseRoot) end)
+                        pcall(function() rem:FireServer(horse, saddle) end)
+                    end
+
+                    activateEntity(saddle, remotes, false)
+                    activateEntity(horse, remotes, false)
+
+                    tryClickHudButton("drop")
+                    for _, rem in ipairs(remotes.DragStopList) do
+                        pcall(function() rem:FireServer(saddle) end)
+                        pcall(function() rem:FireServer(sPart) end)
+                    end
+                end
+            end
+        end
+
+        task.wait(0.2)
+    end
+
+    return isHorseTrulySaddled(horse)
+end
+
+local function sitOnHorse(horse, seat)
+    if not horse or not seat or not horse.Parent or not seat.Parent then return false end
+    local _, hrp, hum = getChar()
+    if not hrp or not hum or hum.Health <= 0 then return false end
+
+    for _ = 1, 15 do
+        if hum.SeatPart and (hum.SeatPart == seat or hum.SeatPart:IsDescendantOf(horse)) then
+            App.State.HorseModel = horse
+            App.State.HorseSeat = hum.SeatPart
+            return true
+        end
+
+        hrp.CFrame = seat.CFrame + Vector3.new(0, 2.2, 0)
+        hrp.AssemblyLinearVelocity = Vector3.zero
+
+        if not seat.Disabled then
+            seat:Sit(hum)
+        end
+
+        for _, desc in ipairs(horse:GetDescendants()) do
+            if desc:IsA("ProximityPrompt") and desc.Enabled then
+                desc.HoldDuration = 0
+                desc.RequiresLineOfSight = false
+                if fireproximityprompt then fireproximityprompt(desc) end
+            end
+        end
+
+        task.wait(0.2)
+    end
+
+    if hum.SeatPart and hum.SeatPart:IsDescendantOf(horse) then
+        App.State.HorseModel = horse
+        App.State.HorseSeat = hum.SeatPart
+        return true
+    end
+    return false
+end
+
+local function prepareCowboyMount(remotes, sessionId)
+    local _, hrp, hum = getChar()
+    if not hrp or not hum then return false end
+
+    if hum.SeatPart then
+        local model = hum.SeatPart:FindFirstAncestorOfClass("Model")
+        if model then
+            App.State.HorseModel = model
+            App.State.HorseSeat = hum.SeatPart
+            setStatus("Уже в седле — старт!")
+            return true
+        end
+    end
+
+    setStatus("Шаг 1: Ищу ящик / лошадь...")
+    local saddledHorse, enabledSeat = findNearestHorse(350, true)
+    if saddledHorse and enabledSeat then
+        setStatus("Осёдланная лошадь найдена, сажусь...")
+        if sitOnHorse(saddledHorse, enabledSeat) then
+            return true
+        end
+    end
+
+    local horse = findNearestHorse(250, false)
+    local saddle = findSaddle(250)
+
+    if not horse or not saddle then
+        local crate = findCowboyCrate(260)
+        if crate then
+            setStatus("Шаг 1: Открываю Class Items ящик...")
+            local cPos = getObjPos(crate)
+            if cPos then
+                hrp.CFrame = CFrame.new(cPos + Vector3.new(0, 3, 3))
+                hrp.AssemblyLinearVelocity = Vector3.zero
+                task.wait(0.2)
+
+                for _ = 1, 6 do
+                    activateEntity(crate, remotes, false)
+                    tryClickHudButton("open")
+                    task.wait(0.25)
+                    horse = findNearestHorse(150, false)
+                    saddle = findSaddle(150)
+                    if horse and (saddle or isHorseTrulySaddled(horse)) then
+                        break
+                    end
+                end
+
+                if (not horse) and crate.Parent and remotes.SwingMelee then
+                    local bp = LocalPlayer:FindFirstChildOfClass("Backpack")
+                    local shovel = bp and (bp:FindFirstChild("Shovel") or bp:FindFirstChild("shovel"))
+                    if shovel then hum:EquipTool(shovel) end
+                    local char = LocalPlayer.Character
+                    local tool = char and char:FindFirstChildOfClass("Tool")
+                    if tool then
+                        for _ = 1, 5 do
+                            remotes.SwingMelee:FireServer(tool, os.clock(), (cPos - hrp.Position).Unit)
+                            task.wait(0.25)
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    local tWait = os.clock()
+    while isAnyFarmActive() and App.State.SessionId == sessionId and not horse and os.clock() - tWait < 4 do
+        horse = findNearestHorse(300, false)
+        task.wait(0.2)
+    end
+
+    if not horse then
+        setStatus("Лошадь не найдена! Нужен Cowboy.")
+        notify("Dead Rails Farm", "Лошадь не найдена! Выбери класс Cowboy.", 4)
+        return false
+    end
+
+    local seat = isHorseTrulySaddled(horse)
+    if not seat then
+        setStatus("Шаг 2: Надеваю седло на лошадь...")
+        seat = equipSaddleOnHorse(horse, remotes, sessionId)
+    end
+
+    if seat then
+        setStatus("Шаг 3: Сажусь на лошадь...")
+        if sitOnHorse(horse, seat) then
+            return true
+        end
+    end
+
+    setStatus("Надень седло и сядь — жду...")
+    notify("Dead Rails Farm", "Приложи седло к лошади и сядь — сразу полечу!", 6)
+
+    local manualWait = os.clock()
+    while isAnyFarmActive() and App.State.SessionId == sessionId and os.clock() - manualWait < 35 do
+        if hum.SeatPart then
+            local m = hum.SeatPart:FindFirstAncestorOfClass("Model")
+            if m then
+                App.State.HorseModel = m
+                App.State.HorseSeat = hum.SeatPart
+                return true
+            end
+        end
+        seat = isHorseTrulySaddled(horse)
+        if seat and sitOnHorse(horse, seat) then
+            return true
+        end
+        task.wait(0.2)
+    end
+
+    setStatus("Таймаут посадки на лошадь!")
+    return false
+end
+
+-- =====================================================================
+-- 6. СБОР ИЗ КЭША ВСЕГО WORKSPACE + СТАТИСТИКА
+-- =====================================================================
+local function findVisibleTargets(isFriendMode)
+    local targets = {}
+    local _, hrp = getChar()
+
+    for obj, kind in pairs(App.State.StreamedItems) do
+        if not obj or not obj.Parent then
+            App.State.StreamedItems[obj] = nil
+        else
+            local isBond = (kind == "bond")
+            local isMoney = (not isFriendMode and App.Config.FarmMoneyBags and kind == "money_bag")
+
+            if isBond or isMoney then
+                local srId = obj:GetAttribute("serverEntity")
+                local skip = isFriendMode and (
+                    App.State.IgnoredFriendBonds[obj]
+                    or (srId and App.State.IgnoredFriendIds[srId])
+                )
+
+                if not skip then
+                    local pos = getObjPos(obj)
+                    if pos then
+                        if isFriendMode and isNearFriend(pos) then
+                            App.State.IgnoredFriendBonds[obj] = true
+                            if srId then App.State.IgnoredFriendIds[srId] = true end
+                        else
+                            local dist = hrp and (pos - hrp.Position).Magnitude or 0
+                            table.insert(targets, { Obj = obj, Pos = pos, IsBond = isBond, ServerId = srId, Dist = dist })
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    table.sort(targets, function(a, b)
+        return a.Dist < b.Dist
+    end)
+    return targets
+end
+
+local function updateSmartStats(isFriendMode, collectedCount)
+    local hudNow = readBondsBalance()
+    if hudNow then
+        local hudDelta = math.max(0, hudNow - App.Stats.InitialHudBonds)
+        App.Stats.EarnedNow = math.max(collectedCount, hudDelta)
+    else
+        App.Stats.EarnedNow = collectedCount
+    end
+
+    local vis = findVisibleTargets(isFriendMode)
+    local visBonds = 0
+    for _, t in ipairs(vis) do
+        if t.IsBond then visBonds += 1 end
+    end
+    App.Stats.VisibleNow = visBonds
+
+    local km = App.Stats.KmDone
+    local kmLeft = math.max(0, 78 - km)
+    local avgDensity = (km >= 10 and App.Stats.EarnedNow > 0) and (App.Stats.EarnedNow / km) or 0.9
+    avgDensity = math.clamp(avgDensity, 0.45, 2.2)
+    App.Stats.EstimatedMore = math.max(visBonds, math.floor(kmLeft * avgDensity + visBonds))
+end
+
+-- =====================================================================
+-- 7. ДВИЖОК ПЕРЕМЕЩЕНИЯ: TELEPORT И FLY (С ЗАЩИТОЙ SESSION ID)
+-- =====================================================================
+local function moveHorseTo(targetPos, sessionId, interruptFn, forceDirectTp)
+    local horse = App.State.HorseModel
+    local seat = App.State.HorseSeat
+    if not horse or not horse.Parent or not seat or not seat.Parent then
+        return false, "Лошадь потеряна"
+    end
+
+    local horseRoot = horse:FindFirstChild("HumanoidRootPart") or horse.PrimaryPart or seat
+    local _, hrp, hum = getChar()
+    if not hrp or not hum or hum.Health <= 0 then
+        return false, "Персонаж мёртв"
+    end
+
+    local unseatedFrames = 0
+    local stuckTimer = os.clock()
+    local lastCheckPos = hrp.Position
+
+    while isAnyFarmActive() and App.State.SessionId == sessionId do
+        waitStreaming()
+
+        if not horse.Parent or not seat.Parent then
+            return false, "Лошадь пропала"
+        end
+
+        if not hum.SeatPart or (hum.SeatPart ~= seat and not hum.SeatPart:IsDescendantOf(horse)) then
+            unseatedFrames += 1
+            if unseatedFrames > 5 then
+                return false, "Сбросило с лошади"
+            end
+            sitOnHorse(horse, seat)
+            task.wait(0.1)
+        else
+            unseatedFrames = 0
+        end
+
+        if interruptFn and interruptFn() then
+            return true
+        end
+
+        local curPos = horseRoot.Position
+        local diff = targetPos - curPos
+        local dist = diff.Magnitude
+
+        if dist <= 7 then
+            local rot = horseRoot.CFrame.Rotation
+            horse:PivotTo(CFrame.new(targetPos) * rot)
+            return true
+        end
+
+        if App.Config.MoveMode == "Teleport" or forceDirectTp then
+            -- В режиме ТП прыгаем короткими шагами <= 1100 стадов, чтобы телефон успевал грузить здания
+            local maxJump = forceDirectTp and 1600 or 1100
+            local jumpPos = (dist > maxJump) and (curPos + diff.Unit * maxJump) or targetPos
+            pcall(function() LocalPlayer:RequestStreamAroundAsync(jumpPos) end)
+
+            local rot = horseRoot.CFrame.Rotation
+            horse:PivotTo(CFrame.new(jumpPos) * rot)
+
+            task.wait(forceDirectTp and 0.12 or App.Config.TpDelay)
+            waitStreaming()
+
+            -- Если только что начал прогружаться город/бонды — ждём ещё 0.25с до полной загрузки
+            if not forceDirectTp and (os.clock() - App.State.LastItemStreamTime < 0.45) then
+                task.wait(0.25)
+                waitStreaming()
+            end
+
+            if (jumpPos - targetPos).Magnitude <= 8 then
+                return true
+            end
+        else
+            if os.clock() - stuckTimer >= 2.2 then
+                local moved = (hrp.Position - lastCheckPos).Magnitude
+                if moved < 20 and dist > 60 then
+                    return false, "Откат античита (снизь скорость)"
+                end
+                lastCheckPos = hrp.Position
+                stuckTimer = os.clock()
+            end
+
+            local dt = RunService.Heartbeat:Wait()
+            local step = math.min(dist, App.Config.FlySpeed * dt)
+            local nextPos = curPos + diff.Unit * step
+
+            local rot = horseRoot.CFrame.Rotation
+            horse:PivotTo(CFrame.new(nextPos) * rot)
+        end
+    end
+
+    return false, "Остановлено"
+end
+
+-- =====================================================================
+-- 8. ДОСТАВКА ДРУГУ И ОСНОВНОЙ ЦИКЛ ФАРМА
+-- =====================================================================
+local function deliverSackToFriend(remotes, packedServerIds, sessionId)
+    local friendP, friendHrp = getFriendTarget()
+    if not friendP or not friendHrp then
+        notify("Доставка другу", "Друг не найден на сервере!", 4)
+        return 0
+    end
+
+    setStatus("Мешок полон -> к " .. friendP.DisplayName)
+    local horse = App.State.HorseModel
+    local horseRoot = horse and (horse:FindFirstChild("HumanoidRootPart") or horse.PrimaryPart or App.State.HorseSeat)
+    local resumePos = horseRoot and horseRoot.Position or nil
+
+    local ok, err = moveHorseTo(friendHrp.Position + Vector3.new(3, 2.5, 0), sessionId)
+    if not ok then
+        return 0, err
+    end
+
+    setStatus("Выкладываю облигации другу " .. friendP.DisplayName)
+    ensureSackEquipped()
+
+    local dropped = 0
+    for _, sr in ipairs(packedServerIds) do
+        if not App.Config.FriendBondFarm or App.State.SessionId ~= sessionId then break end
+        if friendHrp and friendHrp.Parent and horse and horse.Parent then
+            local rot = (horseRoot and horseRoot.CFrame.Rotation) or CFrame.new()
+            horse:PivotTo(CFrame.new(friendHrp.Position + Vector3.new(3, 2, 0)) * rot)
+        end
+
+        App.State.IgnoredFriendIds[sr] = true
+        if remotes.Store then
+            remotes.Store:FireServer(sr)
+        end
+        dropped += 1
+        App.Stats.DeliveredFriend += 1
+        task.wait(0.16)
+    end
+
+    local tries = 0
+    while App.Config.FriendBondFarm and App.State.SessionId == sessionId and tries < 14 do
+        local curCount = getSackCounts()
+        if curCount <= 0 then break end
+
+        if friendHrp and friendHrp.Parent and horse and horse.Parent then
+            local rot = (horseRoot and horseRoot.CFrame.Rotation) or CFrame.new()
+            horse:PivotTo(CFrame.new(friendHrp.Position + Vector3.new(3, 2, 0)) * rot)
+        end
+
+        if remotes.Store then
+            remotes.Store:FireServer()
+        end
+        dropped += 1
+        App.Stats.DeliveredFriend += 1
+        tries += 1
+        task.wait(0.18)
+    end
+
+    task.wait(0.25)
+    for obj, kind in pairs(App.State.StreamedItems) do
+        if kind == "bond" and obj and obj.Parent then
+            local pos = getObjPos(obj)
+            if pos and friendHrp and friendHrp.Parent and (pos - friendHrp.Position).Magnitude <= 32 then
+                App.State.IgnoredFriendBonds[obj] = true
+                local sr = obj:GetAttribute("serverEntity")
+                if sr then App.State.IgnoredFriendIds[sr] = true end
+            end
+        end
+    end
+
+    table.clear(packedServerIds)
+
+    if resumePos and App.Config.FriendBondFarm and App.State.SessionId == sessionId then
+        setStatus("Возвращаюсь на маршрут...")
+        moveHorseTo(Vector3.new(resumePos.X, App.Config.FlyHeight, resumePos.Z), sessionId)
+    end
+
+    return dropped
+end
+
+local function runBondFarm(isFriendMode, skipSetup)
+    App.State.SessionId += 1
+    local mySession = App.State.SessionId
+
+    task.spawn(function()
+        if not Workspace:FindFirstChild("ObjectModels") and not Workspace:FindFirstChild("RuntimeItems") and not Workspace:FindFirstChild("RailSegments") then
+            setStatus("Ты в лобби! Запусти раунд.")
+            notify("Dead Rails Farm", "Ты в лобби! Сначала начни игру.", 4)
+            stopAllFarms()
+            return
+        end
+
+        if isFriendMode then
+            local fPlayer = getFriendTarget()
+            if not fPlayer then
+                setStatus("Друг не найден на сервере!")
+                notify("Dead Rails Farm", "На сервере нет других игроков!", 4)
+                stopAllFarms()
+                return
+            end
+            App.State.IgnoredFriendBonds = {}
+            App.State.IgnoredFriendIds = {}
+        end
+
+        local initialHud = readBondsBalance() or 0
+        App.Stats.StartBonds = initialHud
+        App.Stats.InitialHudBonds = initialHud
+        App.Stats.EarnedNow = 0
+        App.Stats.DeliveredFriend = 0
+        App.Stats.KmDone = 0
+
+        local remotes = scanRemotes()
+        App.Config.Noclip = true
+
+        if not skipSetup then
+            if not prepareCowboyMount(remotes, mySession) then
+                if App.State.SessionId == mySession then stopAllFarms() end
+                return
+            end
+        else
+            local _, _, hum = getChar()
+            if not hum or not hum.SeatPart then
+                setStatus("Сначала сядь на лошадь / сиденье!")
+                if App.State.SessionId == mySession then stopAllFarms() end
+                return
+            end
+            App.State.HorseSeat = hum.SeatPart
+            App.State.HorseModel = hum.SeatPart:FindFirstAncestorOfClass("Model")
+        end
+
+        local _, _, hum = getChar()
+        if hum then
+            pcall(function() hum:SetStateEnabled(Enum.HumanoidStateType.Jumping, false) end)
+        end
+
+        if isFriendMode then
+            ensureSackEquipped()
+        end
+
+        local collectedCount = 0
+        local packedServerIds = {}
+        local abortReason = nil
+
+        local function collectVisiblePhase()
+            -- Собираем все прогруженные цели (включая те, что подгружаются во время сбора)
+            local guard = 0
+            while isAnyFarmActive() and App.State.SessionId == mySession and not abortReason and guard < 25 do
+                guard += 1
+                local targets = findVisibleTargets(isFriendMode)
+                if #targets == 0 then break end
+
+                for _, item in ipairs(targets) do
+                    if not isAnyFarmActive() or App.State.SessionId ~= mySession or abortReason then break end
+                    if item.Obj and item.Obj.Parent and not (isFriendMode and App.State.IgnoredFriendBonds[item.Obj]) then
+                        if isFriendMode then
+                            local curCount, maxCap = getSackCounts()
+                            if curCount >= maxCap then
+                                local _, delErr = deliverSackToFriend(remotes, packedServerIds, mySession)
+                                if delErr then abortReason = delErr; break end
+                                ensureSackEquipped()
+                            end
+                        end
+
+                        -- В ТП-режиме прыгаем прямо на облигацию без долгого ожидания чанка
+                        local ok, err = moveHorseTo(item.Pos + Vector3.new(0, 3.5, 0), mySession, nil, App.Config.MoveMode == "Teleport")
+                        if not ok then abortReason = err; break end
+
+                        if isFriendMode then
+                            ensureSackEquipped()
+                            local beforeCount = getSackCounts()
+                            local attemptStart = os.clock()
+
+                            while item.Obj.Parent and os.clock() - attemptStart < 1.3 and App.Config.FriendBondFarm and App.State.SessionId == mySession do
+                                local horse = App.State.HorseModel
+                                if horse and horse.Parent then
+                                    local hr = horse:FindFirstChild("HumanoidRootPart") or horse.PrimaryPart or App.State.HorseSeat
+                                    local rot = hr and hr.CFrame.Rotation or CFrame.new()
+                                    horse:PivotTo(CFrame.new(item.Pos + Vector3.new(0, 2.8, 0)) * rot)
+                                end
+
+                                local sr = item.ServerId or item.Obj:GetAttribute("serverEntity")
+                                if sr and remotes.Store then
+                                    remotes.Store:FireServer(sr)
+                                else
+                                    activateEntity(item.Obj, remotes, true)
+                                end
+
+                                local nowCount = getSackCounts()
+                                if nowCount > beforeCount or not item.Obj.Parent then
+                                    if sr then table.insert(packedServerIds, sr) end
+                                    collectedCount += 1
+                                    break
+                                end
+                                task.wait(0.14)
+                            end
+
+                            updateSmartStats(true, collectedCount)
+                            local curCount, maxCap = getSackCounts()
+                            if curCount >= maxCap then
+                                local _, delErr = deliverSackToFriend(remotes, packedServerIds, mySession)
+                                if delErr then abortReason = delErr; break end
+                                ensureSackEquipped()
+                            end
+                        else
+                            local attemptStart = os.clock()
+                            while item.Obj.Parent and os.clock() - attemptStart < 1.3 and App.Config.AutoBondFarm and App.State.SessionId == mySession do
+                                local horse = App.State.HorseModel
+                                if horse and horse.Parent then
+                                    local hr = horse:FindFirstChild("HumanoidRootPart") or horse.PrimaryPart or App.State.HorseSeat
+                                    local rot = hr and hr.CFrame.Rotation or CFrame.new()
+                                    horse:PivotTo(CFrame.new(item.Pos + Vector3.new(0, 2.8, 0)) * rot)
+                                end
+                                activateEntity(item.Obj, remotes, false)
+                                task.wait(0.12)
+                            end
+
+                            if not item.Obj.Parent and item.IsBond then
+                                collectedCount += 1
+                            end
+                            updateSmartStats(false, collectedCount)
+                        end
+                    end
+                end
+            end
+        end
+
+        collectVisiblePhase()
+
+        local z = 29500
+        local zEnd = -49000
+        local zStep = -1100
+        local xPattern = { -450, 0, 450 }
+
+        while isAnyFarmActive() and App.State.SessionId == mySession and not abortReason and z >= zEnd do
+            App.Stats.KmDone = math.max(0, math.floor((29850 - z) / 1000))
+            updateSmartStats(isFriendMode, collectedCount)
+
+            local modeTag = (App.Config.MoveMode == "Teleport") and "ТП" or "Полёт"
+            setStatus(string.format("%s: %d/78 км", modeTag, App.Stats.KmDone))
+
+            local function foundLoot()
+                return #findVisibleTargets(isFriendMode) > 0
+            end
+
+            -- В ТП-режиме проходим Лево -> Центр (рельсы!) -> Право; в Fly-режиме идём широким зигзагом
+            local xPoints = (App.Config.MoveMode == "Teleport") and xPattern or { -650, 650 }
+            for _, xPos in ipairs(xPoints) do
+                if not isAnyFarmActive() or App.State.SessionId ~= mySession or abortReason then break end
+                local targetPt = Vector3.new(xPos, App.Config.FlyHeight, z)
+                local ok, err = moveHorseTo(targetPt, mySession, foundLoot)
+                if not ok then abortReason = err; break end
+                collectVisiblePhase()
+            end
+
+            z += zStep
+            task.wait(0.03)
+        end
+
+        if isFriendMode and App.Config.FriendBondFarm and App.State.SessionId == mySession and not abortReason then
+            local remCount = getSackCounts()
+            if remCount > 0 or #packedServerIds > 0 then
+                deliverSackToFriend(remotes, packedServerIds, mySession)
+            end
+        end
+
+        local _, _, curHum = getChar()
+        if curHum then
+            pcall(function() curHum:SetStateEnabled(Enum.HumanoidStateType.Jumping, true) end)
+        end
+
+        updateSmartStats(isFriendMode, collectedCount)
+
+        if App.State.SessionId == mySession then
+            if abortReason and isAnyFarmActive() then
+                setStatus("Стоп: " .. abortReason)
+                notify("Dead Rails Farm", "Остановлено: " .. abortReason, 5)
+                stopAllFarms()
+            elseif isAnyFarmActive() then
+                local msg = isFriendMode
+                    and ("Финиш! Отдано другу: " .. tostring(App.Stats.DeliveredFriend))
+                    or ("Финиш! Заработано: +" .. tostring(App.Stats.EarnedNow))
+                setStatus(msg)
+                notify("Dead Rails Farm", msg, 6)
+                stopAllFarms()
+            else
+                setStatus("Остановлено (+" .. tostring(App.Stats.EarnedNow) .. ")")
+            end
+        end
+    end)
+end
+
+-- =====================================================================
+-- 9. ТЕЛЕПОРТЫ И СБОРКА МЕНЮ
+-- =====================================================================
+local function teleportToTrain()
+    local _, hrp, hum = getChar()
+    if not hrp or not hum then return end
+    hrp.Anchored = true
+    hrp.CFrame = App.Positions.TrainSpawn
+    task.wait(0.5)
+
+    local trainSeat = nil
+    for _, v in ipairs(Workspace:GetDescendants()) do
+        if v:IsA("VehicleSeat") and v.Parent and v.Parent.Name == "ConductorSeat" then
+            trainSeat = v
+            break
+        end
+    end
+
+    if trainSeat then
+        hrp.CFrame = trainSeat.CFrame
+        task.wait(0.1)
+        hrp.Anchored = false
+        trainSeat:Sit(hum)
+        notify("Телепорт", "Успешно в кабине поезда!", 3)
+    else
+        hrp.Anchored = false
+        notify("Телепорт", "Спавн поезда достигнут.", 3)
+    end
+end
+
+local function teleportToEnd()
+    local _, hrp, hum = getChar()
+    if not hrp or not hum then return end
+    notify("Телепорт", "Летим на 80 км...", 3)
+    hrp.Anchored = true
+    hrp.CFrame = App.Positions.EndOutpost
+    task.wait(0.8)
+
+    local endSeat = nil
+    local minDist = 60
+    for _, obj in ipairs(Workspace:GetDescendants()) do
+        if obj:IsA("VehicleSeat") then
+            local d = (obj.Position - App.Positions.EndVector).Magnitude
+            if d < minDist then
+                minDist = d
+                endSeat = obj
+            end
+        end
+    end
+
+    if endSeat then
+        endSeat.Disabled = false
+        hrp.CFrame = endSeat.CFrame
+        task.wait(0.15)
+        hrp.Anchored = false
+        endSeat:Sit(hum)
+        notify("Телепорт", "Ты на финальном форпосте (80 км)!", 4)
+    else
+        hrp.Anchored = false
+        notify("Телепорт", "Точка 80 км достигнута.", 3)
+    end
+end
+
+createUI()
+
+if App.UI.Scroll then
+    local modeBtn
+    modeBtn = addButton("Способ фарма: Телепорт (TP)", Color3.fromRGB(130, 80, 165), function()
+        if App.Config.MoveMode == "Fly" then
+            App.Config.MoveMode = "Teleport"
+            modeBtn.Text = "Способ фарма: Телепорт (TP)"
+            modeBtn.BackgroundColor3 = Color3.fromRGB(130, 80, 165)
+        else
+            App.Config.MoveMode = "Fly"
+            modeBtn.Text = "Способ фарма: Полёт (Fly)"
+            modeBtn.BackgroundColor3 = Color3.fromRGB(70, 95, 165)
+        end
+    end)
+
+    local speedRow = Instance.new("Frame")
+    speedRow.Size = UDim2.new(1, -8, 0, 31)
+    speedRow.BackgroundColor3 = Color3.fromRGB(28, 28, 36)
+    speedRow.Parent = App.UI.Scroll
+    Instance.new("UICorner", speedRow).CornerRadius = UDim.new(0, 8)
+
+    local speedLbl = Instance.new("TextLabel")
+    speedLbl.Size = UDim2.new(0.58, 0, 1, 0)
+    speedLbl.Position = UDim2.new(0, 8, 0, 0)
+    speedLbl.BackgroundTransparency = 1
+    speedLbl.TextColor3 = Color3.fromRGB(220, 220, 230)
+    speedLbl.Font = Enum.Font.GothamSemibold
+    speedLbl.TextSize = 11
+    speedLbl.TextXAlignment = Enum.TextXAlignment.Left
+    speedLbl.Text = string.format("Fly: %d | TP: %.2fs", App.Config.FlySpeed, App.Config.TpDelay)
+    speedLbl.Parent = speedRow
+
+    local minusBtn = Instance.new("TextButton")
+    minusBtn.Size = UDim2.new(0, 42, 0, 23)
+    minusBtn.Position = UDim2.new(1, -94, 0.5, -11)
+    minusBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 72)
+    minusBtn.TextColor3 = Color3.new(1, 1, 1)
+    minusBtn.Font = Enum.Font.GothamBold
+    minusBtn.TextSize = 12
+    minusBtn.Text = "-"
+    minusBtn.Parent = speedRow
+    Instance.new("UICorner", minusBtn).CornerRadius = UDim.new(0, 6)
+
+    local plusBtn = Instance.new("TextButton")
+    plusBtn.Size = UDim2.new(0, 42, 0, 23)
+    plusBtn.Position = UDim2.new(1, -46, 0.5, -11)
+    plusBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 72)
+    plusBtn.TextColor3 = Color3.new(1, 1, 1)
+    plusBtn.Font = Enum.Font.GothamBold
+    plusBtn.TextSize = 12
+    plusBtn.Text = "+"
+    plusBtn.Parent = speedRow
+    Instance.new("UICorner", plusBtn).CornerRadius = UDim.new(0, 6)
+
+    local function refreshSpeedLbl()
+        speedLbl.Text = string.format("Fly: %d | TP: %.2fs", App.Config.FlySpeed, App.Config.TpDelay)
+    end
+
+    minusBtn.MouseButton1Click:Connect(function()
+        if App.Config.MoveMode == "Teleport" then
+            App.Config.TpDelay = math.max(0.25, App.Config.TpDelay - 0.10)
+        else
+            App.Config.FlySpeed = math.max(350, App.Config.FlySpeed - 150)
+        end
+        refreshSpeedLbl()
+    end)
+
+    plusBtn.MouseButton1Click:Connect(function()
+        if App.Config.MoveMode == "Teleport" then
+            App.Config.TpDelay = math.min(1.60, App.Config.TpDelay + 0.10)
+        else
+            App.Config.FlySpeed = math.min(1400, App.Config.FlySpeed + 150)
+        end
+        refreshSpeedLbl()
+    end)
+
+    addToggle("Auto Bond Farm (Себе | Лошадь)", "AutoBondFarm", function(active)
+        if active then
+            App.Config.FriendBondFarm = false
+            if App.UI.ToggleSyncs.FriendBondFarm then App.UI.ToggleSyncs.FriendBondFarm() end
+            runBondFarm(false, false)
+        else
+            App.State.SessionId += 1
+        end
+    end)
+
+    addToggle("+ Bond Другу (Мешок -> Другу)", "FriendBondFarm", function(active)
+        if active then
+            App.Config.AutoBondFarm = false
+            if App.UI.ToggleSyncs.AutoBondFarm then App.UI.ToggleSyncs.AutoBondFarm() end
+            runBondFarm(true, false)
+        else
+            App.State.SessionId += 1
+        end
+    end, Color3.fromRGB(185, 115, 30))
+
+    local friendBtn
+    local friendIndex = 0
+    friendBtn = addButton("Друг: Авто (Ближайший)", Color3.fromRGB(60, 70, 95), function()
+        local others = {}
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LocalPlayer then table.insert(others, p) end
+        end
+        if #others == 0 then
+            App.Config.SelectedFriend = nil
+            friendIndex = 0
+            friendBtn.Text = "Друг: Нет игроков"
+            return
+        end
+        friendIndex = (friendIndex + 1) % (#others + 1)
+        if friendIndex == 0 then
+            App.Config.SelectedFriend = nil
+            friendBtn.Text = "Друг: Авто (Ближайший)"
+        else
+            local chosen = others[friendIndex]
+            App.Config.SelectedFriend = chosen.Name
+            friendBtn.Text = "Друг: " .. chosen.DisplayName
+        end
+    end)
+
+    addButton("Старт СЕБЕ (если УЖЕ в седле)", Color3.fromRGB(45, 115, 165), function()
+        App.Config.FriendBondFarm = false
+        App.Config.AutoBondFarm = true
+        runBondFarm(false, true)
+    end)
+
+    addButton("Старт ДРУГУ (если УЖЕ в седле)", Color3.fromRGB(145, 90, 35), function()
+        App.Config.AutoBondFarm = false
+        App.Config.FriendBondFarm = true
+        runBondFarm(true, true)
+    end)
+
+    addToggle("Фармить Money Bags по пути", "FarmMoneyBags")
+    addToggle("Auto Collect (Рядом 30m)", "AutoCollect")
+    addToggle("Auto Store (В мешок)", "AutoStore")
+    addToggle("Gun Aura (Авто-стрельба)", "GunAura")
+    addToggle("Auto Swing (Ближний бой)", "AutoSwing")
+    addToggle("Noclip (Сквозь стены)", "Noclip")
+    addToggle("Fullbright (Светло ночью)", "Fullbright")
+    addToggle("Auto Lobby (Соло-старт)", "AutoLobby")
+
+    addButton("TP к поезду (ConductorSeat)", Color3.fromRGB(55, 80, 130), teleportToTrain)
+    addButton("TP в конец / 80 км (VehicleSeat)", Color3.fromRGB(130, 50, 60), teleportToEnd)
+end
+
+-- =====================================================================
+-- 10. ФОНОВЫЕ ЦИКЛЫ (СТАБИЛИЗАЦИЯ В HEARTBEAT, NOCLIP, UI, БОЙ)
+-- =====================================================================
+RunService.Heartbeat:Connect(function()
+    if isAnyFarmActive() then
+        local _, hrp = getChar()
+        if hrp then
+            hrp.AssemblyLinearVelocity = Vector3.zero
+            hrp.AssemblyAngularVelocity = Vector3.zero
+        end
+        local horse = App.State.HorseModel
+        if horse and horse.Parent then
+            local hr = horse:FindFirstChild("HumanoidRootPart") or horse.PrimaryPart or App.State.HorseSeat
+            if hr and hr:IsA("BasePart") then
+                hr.AssemblyLinearVelocity = Vector3.zero
+                hr.AssemblyAngularVelocity = Vector3.zero
+            end
+        end
+    end
+end)
+
+RunService.Stepped:Connect(function()
+    local char = LocalPlayer.Character
+    if char and (App.Config.Noclip or isAnyFarmActive()) then
+        for _, part in ipairs(char:GetDescendants()) do
+            if part:IsA("BasePart") and part.CanCollide then
+                part.CanCollide = false
+            end
+        end
+    end
+
+    if isAnyFarmActive() and App.State.HorseModel and App.State.HorseModel.Parent then
+        for _, part in ipairs(App.State.HorseModel:GetDescendants()) do
+            if part:IsA("BasePart") and part.CanCollide then
+                part.CanCollide = false
+            end
+        end
+    end
+end)
+
+task.spawn(function()
+    while App.UI.ScreenGui and App.UI.ScreenGui.Parent do
+        if App.UI.ToggleSyncs.AutoBondFarm then App.UI.ToggleSyncs.AutoBondFarm() end
+        if App.UI.ToggleSyncs.FriendBondFarm then App.UI.ToggleSyncs.FriendBondFarm() end
+
+        if not isAnyFarmActive() then
+            local curBal = readBondsBalance()
+            if curBal then App.Stats.StartBonds = curBal end
+
+            local vis = findVisibleTargets(false)
+            local visCount = 0
+            for _, t in ipairs(vis) do
+                if t.IsBond then visCount += 1 end
+            end
+            App.Stats.VisibleNow = visCount
+        end
+
+        if App.UI.StatusLbl then
+            App.UI.StatusLbl.Text = "Статус: " .. App.Stats.Status
+        end
+        if App.UI.StatsLbl1 then
+            local total = App.Stats.StartBonds + App.Stats.EarnedNow
+            App.UI.StatsLbl1.Text = string.format("Было: %d | Заработано: +%d | Всего: %d",
+                App.Stats.StartBonds, App.Stats.EarnedNow, total)
+        end
+        if App.UI.StatsLbl2 then
+            if App.Config.FriendBondFarm then
+                local c, m = getSackCounts()
+                App.UI.StatsLbl2.Text = string.format("Мешок: %d/%d | Отдано: %d | Ещё: ~%d",
+                    c, m, App.Stats.DeliveredFriend, App.Stats.EstimatedMore)
+            else
+                App.UI.StatsLbl2.Text = string.format("В чанке: %d | Ещё заработаем: ~%d",
+                    App.Stats.VisibleNow, App.Stats.EstimatedMore)
+            end
+        end
+
+        task.wait(0.25)
+    end
+end)
+
+task.spawn(function()
+    local SupportedGuns = {
+        ["mauser"] = true, ["crossbow"] = true, ["elephant_rifle"] = true, ["shotgun"] = true,
+        ["bolt_action_rifle"] = true, ["blunderbuss"] = true, ["firework_gun"] = true,
+        ["revolver"] = true, ["flintlock"] = true, ["springfield"] = true,
+        ["sawed_off_shotgun"] = true, ["revolver_rifle"] = true, ["rifle"] = true, ["navy_revolver"] = true
+    }
+    local processed = {}
+
+    while true do
+        if App.Config.AutoCollect or App.Config.AutoStore then
+            pcall(function()
+                local remotes = scanRemotes()
+                local _, hrp = getChar()
+                if not hrp then return end
+
+                local folders = {
+                    Workspace:FindFirstChild("ObjectModels"),
+                    Workspace:FindFirstChild("RuntimeItems")
+                }
+
+                for _, folder in ipairs(folders) do
+                    if folder then
+                        for _, item in ipairs(folder:GetChildren()) do
+                            local id = item:GetAttribute("serverEntity")
+                            local pos = getObjPos(item)
+                            if pos and (pos - hrp.Position).Magnitude <= 30 then
+                                local lname = item.Name:lower()
+
+                                if App.Config.AutoCollect and not processed[item] then
+                                    if lname == "bond" or lname == "money_bag" or lname == "snake_oil" or lname == "bandage" or string.find(lname, "ammo_") then
+                                        processed[item] = true
+                                        activateEntity(item, remotes, false)
+                                        task.delay(3, function() processed[item] = nil end)
+                                    elseif SupportedGuns[lname] and id and remotes.Pickup then
+                                        processed[item] = true
+                                        remotes.Pickup:FireServer(id)
+                                        task.delay(3, function() processed[item] = nil end)
+                                    end
+                                end
+
+                                if App.Config.AutoStore and id and remotes.Store and not processed["st_" .. tostring(id)] then
+                                    if lname ~= "bond" and lname ~= "money_bag" and not string.find(lname, "saddle") then
+                                        processed["st_" .. tostring(id)] = true
+                                        remotes.Store:FireServer(id)
+                                        task.delay(3, function() processed["st_" .. tostring(id)] = nil end)
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end)
+        end
+        task.wait(0.15)
+    end
+end)
+
+task.spawn(function()
+    while true do
+        if App.Config.GunAura or App.Config.AutoSwing then
+            pcall(function()
+                local remotes = scanRemotes()
+                local char, hrp = getChar()
+                if not char or not hrp then return end
+
+                local tool = char:FindFirstChildOfClass("Tool")
+                if not tool then return end
+
+                local closestHRP, closestHum = nil, nil
+                local minDist = 150
+
+                for _, obj in ipairs(Workspace:GetDescendants()) do
+                    if obj.Name == "HumanoidRootPart" and obj:IsA("BasePart") then
+                        local model = obj.Parent
+                        if model and model ~= char and not isPlayerCharacter(model) and (model:GetAttribute("EntityName") or model:GetAttribute("Bounty")) then
+                            if not string.find(model.Name:lower(), "horse") then
+                                local tHum = model:FindFirstChildOfClass("Humanoid")
+                                if tHum and tHum.Health > 0 then
+                                    local d = (obj.Position - hrp.Position).Magnitude
+                                    if d < minDist then
+                                        minDist = d
+                                        closestHRP = obj
+                                        closestHum = tHum
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+
+                if App.Config.AutoSwing and remotes.SwingMelee and minDist <= 18 then
+                    remotes.SwingMelee:FireServer(tool, os.clock(), Camera.CFrame.LookVector)
+                end
+
+                if App.Config.GunAura and remotes.Shoot and closestHRP and closestHum then
+                    remotes.Shoot:FireServer(
+                        Workspace:GetServerTimeNow(),
+                        tool,
+                        closestHRP.CFrame * CFrame.Angles(-1.794655442237854, 0.22748638689517975, 2.360928773880005),
+                        { ["4"] = closestHum, ["2"] = closestHum }
+                    )
+                    if remotes.Reload then
+                        remotes.Reload:FireServer(Workspace:GetServerTimeNow(), tool)
+                    end
+                end
+            end)
+        end
+        task.wait(0.15)
+    end
+end)
+
+task.spawn(function()
+    while true do
+        if App.Config.Fullbright then
+            Lighting.Brightness = 2
+            Lighting.ClockTime = 14
+            Lighting.FogEnd = 100000
+            Lighting.GlobalShadows = false
+        end
+        task.wait(0.5)
+    end
+end)
+
+task.spawn(function()
+    while true do
+        if App.Config.AutoLobby then
+            pcall(function()
+                local remotes = scanRemotes()
+                local _, hrp = getChar()
+                if not hrp then return end
+
+                local partyZones = Workspace:FindFirstChild("PartyZones")
+                if partyZones and remotes.CreateParty then
+                    for _, zoneName in ipairs({ "PartyZone", "PartyZone1", "PartyZone2", "PartyZone3" }) do
+                        local zone = partyZones:FindFirstChild(zoneName)
+                        local hitbox = zone and zone:FindFirstChild("Hitbox")
+                        if hitbox then
+                            if firetouchinterest then
+                                firetouchinterest(hrp, hitbox, 0)
+                                firetouchinterest(hrp, hitbox, 1)
+                            else
+                                hrp.CFrame = hitbox.CFrame
+                            end
+                            remotes.CreateParty:FireServer({
+                                isPrivate = true,
+                                trainId = "default",
+                                maxMembers = 1,
+                                gameMode = "Normal"
+                            })
+                            task.wait(1)
+                        end
+                    end
+                end
+            end)
+        end
+        task.wait(0.5)
+    end
+end)
+
+notify("Dead Rails Smart Farm", "v2 Загружен! По умолчанию: Телепорт (0.60s)", 4)
